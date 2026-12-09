@@ -8655,74 +8655,6 @@ index 2a37592a6281..6244ec42e089 100644
  	return 0;
  }
  
-diff --git a/drivers/net/phy/realtek.c b/drivers/net/phy/realtek.c
-index 8ce5705af69c..4196bb1b41e5 100644
---- a/drivers/net/phy/realtek.c
-+++ b/drivers/net/phy/realtek.c
-@@ -13,6 +13,8 @@
- #include <linux/module.h>
- #include <linux/delay.h>
- #include <linux/clk.h>
-+#include <linux/etherdevice.h>
-+#include <linux/string_choices.h>
- 
- #define RTL821x_PHYSR				0x11
- #define RTL821x_PHYSR_DUPLEX			BIT(13)
-@@ -267,7 +269,11 @@ static int rtl8211f_config_intr(struct phy_device *phydev)
- 
- 		val = RTL8211F_INER_LINK_STATUS;
- 		err = phy_write_paged(phydev, 0xa42, RTL821x_INER, val);
-+
-+		phy_modify_paged(phydev, 0xd40, 0x16, BIT(5), 0);
- 	} else {
-+		phy_modify_paged(phydev, 0xd40, 0x16, 0, BIT(5));
-+
- 		val = 0;
- 		err = phy_write_paged(phydev, 0xa42, RTL821x_INER, val);
- 		if (err)
-@@ -368,6 +374,34 @@ static int rtl8211c_config_init(struct phy_device *phydev)
- 			    CTL1000_ENABLE_MASTER | CTL1000_AS_MASTER);
- }
- 
-+static int rtl8211f_set_wol(struct phy_device *phydev,
-+		struct ethtool_wolinfo *wol)
-+{
-+	struct net_device *netdev = phydev->attached_dev;
-+	const u8 *mac = (const u8 *)netdev->dev_addr;
-+
-+	if ((wol->wolopts & (WAKE_MAGIC | WAKE_UCAST)) == 0) {
-+		disable_irq_wake(phydev->irq);
-+		return 0;
-+	}
-+
-+	if ((wol->wolopts & WAKE_UCAST)
-+			&& is_valid_ether_addr(mac)) {
-+		phy_write_paged(phydev, 0xd8c, 0x10, (mac[1] << 8) | mac[0]);
-+		phy_write_paged(phydev, 0xd8c, 0x11, (mac[3] << 8) | mac[2]);
-+		phy_write_paged(phydev, 0xd8c, 0x12, (mac[5] << 8) | mac[4]);
-+	}
-+
-+	if (wol->wolopts & WAKE_MAGIC) {
-+		phy_write_paged(phydev, 0xd8a, 0x10, 0x1000);
-+		phy_write_paged(phydev, 0xd8a, 0x11, 0x9fff);
-+	}
-+
-+	enable_irq_wake(phydev->irq);
-+
-+	return 0;
-+}
-+
- static int rtl8211f_config_init(struct phy_device *phydev)
- {
- 	struct rtl821x_priv *priv = phydev->priv;
-@@ -1343,6 +1377,7 @@ static struct phy_driver realtek_drvs[] = {
- 		.handle_interrupt = rtl8211f_handle_interrupt,
- 		.suspend	= rtl821x_suspend,
- 		.resume		= rtl821x_resume,
-+		.set_wol	= rtl8211f_set_wol,
- 		.read_page	= rtl821x_read_page,
- 		.write_page	= rtl821x_write_page,
- 		.flags		= PHY_ALWAYS_CALL_SUSPEND,
 diff --git a/drivers/net/usb/qmi_wwan.c b/drivers/net/usb/qmi_wwan.c
 index bd51435ed418..5a9a86e91946 100644
 --- a/drivers/net/usb/qmi_wwan.c
@@ -9452,27 +9384,6 @@ index a2ecbb863c57..dfc85808f841 100644
  	/* Free the memory */
  	kfree(data);
  }
-@@ -547,9 +559,19 @@ static const struct i2c_device_id ds2482_id[] = {
- };
- MODULE_DEVICE_TABLE(i2c, ds2482_id);
- 
-+#ifdef CONFIG_OF
-+static const struct of_device_id ds2482_of_match[] = {
-+	{ .compatible = "maxim,ds2482", },
-+	{ .compatible = "maxim,ds2484", },
-+	{ },
-+};
-+MODULE_DEVICE_TABLE(of, ds2482_of_match);
-+#endif
-+
- static struct i2c_driver ds2482_driver = {
- 	.driver = {
--		.name	= "ds2482",
-+		.name		= "ds2482",
-+		.of_match_table	= of_match_ptr(ds2482_of_match),
- 	},
- 	.probe		= ds2482_probe,
- 	.remove		= ds2482_remove,
 diff --git a/include/dt-bindings/clock/exynos5250.h b/include/dt-bindings/clock/exynos5250.h
 index 2337c028bbe1..154d132118ef 100644
 --- a/include/dt-bindings/clock/exynos5250.h
@@ -10205,28 +10116,6 @@ index 000000000000..a35bc9da34f7
 +MODULE_DESCRIPTION("Audience ES305 Voice Processor driver");
 +MODULE_LICENSE("GPL");
 +MODULE_FIRMWARE(FIRMWARE_ES305);
-diff --git a/sound/soc/codecs/wm8994.c b/sound/soc/codecs/wm8994.c
-index a4abe6e53bfc..57dbb0395967 100644
---- a/sound/soc/codecs/wm8994.c
-+++ b/sound/soc/codecs/wm8994.c
-@@ -2522,7 +2522,7 @@ static int wm8994_set_dai_sysclk(struct snd_soc_dai *dai,
- 	case WM8994_SYSCLK_MCLK1:
- 		wm8994->sysclk[dai->id - 1] = WM8994_SYSCLK_MCLK1;
- 
--		ret = wm8994_set_mclk_rate(wm8994, dai->id - 1, &freq);
-+		ret = wm8994_set_mclk_rate(wm8994, WM8994_MCLK1, &freq);
- 		if (ret < 0)
- 			return ret;
- 
-@@ -2535,7 +2535,7 @@ static int wm8994_set_dai_sysclk(struct snd_soc_dai *dai,
- 		/* TODO: Set GPIO AF */
- 		wm8994->sysclk[dai->id - 1] = WM8994_SYSCLK_MCLK2;
- 
--		ret = wm8994_set_mclk_rate(wm8994, dai->id - 1, &freq);
-+		ret = wm8994_set_mclk_rate(wm8994, WM8994_MCLK2, &freq);
- 		if (ret < 0)
- 			return ret;
- 
 diff --git a/sound/soc/samsung/Kconfig b/sound/soc/samsung/Kconfig
 index 60b4b7b75215..fdacc402a056 100644
 --- a/sound/soc/samsung/Kconfig

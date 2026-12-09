@@ -649,7 +649,7 @@ index fddb4022c..9583c76b4 100644
  	int error;
  
  	for_each_child_of_node(parent, np) {
-@@ -640,6 +651,18 @@ static int rockchip_pm_add_subdomain(struct rockchip_pmu *pmu,
+@@ -900,6 +934,17 @@ static int rockchip_pm_add_subdomain(struct rockchip_pmu *pmu,
  				parent_domain->name, child_domain->name);
  		}
  
@@ -664,10 +664,9 @@ index fddb4022c..9583c76b4 100644
 +		if (!parent_pd->is_ignore_pwr)
 +			child_pd->is_ignore_pwr = false;
 +
-+
- 		rockchip_pm_add_subdomain(pmu, np);
- 	}
- 
+ 		error = rockchip_pm_add_subdomain(pmu, np);
+ 		if (error)
+ 			return error;
 -- 
 2.25.1
 
