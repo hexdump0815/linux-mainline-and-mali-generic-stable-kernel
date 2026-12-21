@@ -26,12 +26,6 @@ patch -p1 < /compile/doc/stable/misc.exy/patches/add-disabled-extra-cpu-clocks-o
 # fix kernel version number: + instead of -dirty at the end
 patch -p1 < /compile/doc/kernel-extra-patches/fix-kernel-version/v6.12.5.patch
 
-# add u3noplus dtb for the non plus version to fix reboot for it - has to be redone for each new kernel version
-git checkout -- arch/arm/boot/dts/samsung/Makefile
-cp arch/arm/boot/dts/samsung/exynos4412-odroidu3.dts arch/arm/boot/dts/samsung/exynos4412-odroidu3noplus.dts
-cp arch/arm/boot/dts/samsung/exynos4412-odroid-common.dtsi arch/arm/boot/dts/samsung/exynos4412-odroid-common-u3noplus.dtsi
-patch -p1 < /compile/doc/stable/misc.exy/patches/reboot-fix-u3noplus-v6.6.patch
-
 export ARCH=arm
 scripts/kconfig/merge_config.sh -m arch/arm/configs/exynos_defconfig /compile/doc/kernel-config-options/docker-options.cfg /compile/doc/kernel-config-options/options-to-remove-generic.cfg /compile/doc/stable/misc.exy/options/options-to-remove-special.cfg /compile/doc/kernel-config-options/additional-options-generic.cfg /compile/doc/kernel-config-options/additional-options-armv7l.cfg /compile/doc/stable/misc.exy/options/additional-options-special.cfg
 ( cd /compile/doc/kernel-config-options ; git rev-parse --verify HEAD ) > /compile/doc/stable/misc.exy/options/kernel-config-options.version
@@ -60,7 +54,6 @@ cp -v .config /boot/config-${kver}
 cp -v arch/arm/boot/zImage /boot/zImage-${kver}
 mkdir -p /boot/dtb-${kver}
 cp -v arch/arm/boot/dts/samsung/exynos4412-odroidu3.dtb /boot/dtb-${kver}
-cp -v arch/arm/boot/dts/samsung/exynos4412-odroidu3noplus.dtb /boot/dtb-${kver}
 cp -v arch/arm/boot/dts/samsung/exynos4412-odroidx2.dtb /boot/dtb-${kver}
 cp -v arch/arm/boot/dts/samsung/exynos4412-odroidx.dtb /boot/dtb-${kver}
 cp -v System.map /boot/System.map-${kver}
