@@ -32,6 +32,8 @@ scripts/kconfig/merge_config.sh -m arch/arm64/configs/defconfig /compile/doc/ker
 make olddefconfig
 make -j 6 Image dtbs modules
 cd tools/perf
+# without this it would fail on warnings
+export WERROR=0
 # this is to avoid compile errors
 export NO_JEVENTS=1
 make
