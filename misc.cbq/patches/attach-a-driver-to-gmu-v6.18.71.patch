@@ -1,0 +1,432 @@
+based on https://lore.kernel.org/all/20260513-gmu-sync-state-fix-v1-0-6e33e6aa9b4f@oss.qualcomm.com/
+see also: https://gitlab.nura.eco/nura/pmaports/-/merge_requests/9139
+adjusted to compile with a v6.18.71 kernel
+
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+index a001c6e7a706..1ef0ce9fabd0 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+@@ -1859,7 +1859,7 @@ void a6xx_gmu_sysprof_setup(struct msm_gpu *gpu)
+ 	pm_runtime_put(&gpu->pdev->dev);
+ }
+ 
+-void a6xx_gmu_remove(struct a6xx_gpu *a6xx_gpu)
++static void a6xx_gmu_destroy(struct a6xx_gpu *a6xx_gpu)
+ {
+ 	struct adreno_gpu *adreno_gpu = &a6xx_gpu->base;
+ 	struct a6xx_gmu *gmu = &a6xx_gpu->gmu;
+@@ -1941,7 +1941,7 @@ static void __iomem *a6xx_gmu_get_mmio(struct platform_device *pdev,
+ 	return ret;
+ }
+ 
+-int a6xx_gmu_wrapper_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
++static int a6xx_gmu_wrapper_pdev_bind(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
+ {
+ 	struct platform_device *pdev = of_find_device_by_node(node);
+ 	struct adreno_gpu *adreno_gpu = &a6xx_gpu->base;
+@@ -1994,7 +1994,8 @@ int a6xx_gmu_wrapper_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
+ 		goto err_mmio;
+ 	}
+ 
+-	if (!device_link_add(gmu->dev, gmu->cxpd, DL_FLAG_PM_RUNTIME)) {
++	if (!device_link_add(gmu->dev, gmu->cxpd,
++			     DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS)) {
+ 		ret = -ENODEV;
+ 		goto detach_cxpd;
+ 	}
+@@ -2010,6 +2011,8 @@ int a6xx_gmu_wrapper_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
+ 		goto err_mmio;
+ 	}
+ 
++	mutex_init(&gmu->lock);
++
+ 	gmu->initialized = true;
+ 
+ 	return 0;
+@@ -2027,7 +2030,7 @@ int a6xx_gmu_wrapper_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
+ 	return ret;
+ }
+ 
+-int a6xx_gmu_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
++static int a6xx_gmu_pdev_bind(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
+ {
+ 	struct platform_device *pdev = of_find_device_by_node(node);
+ 	struct adreno_gpu *adreno_gpu = &a6xx_gpu->base;
+@@ -2171,7 +2174,8 @@ int a6xx_gmu_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
+ 		goto err_mmio;
+ 	}
+ 
+-	link = device_link_add(gmu->dev, gmu->cxpd, DL_FLAG_PM_RUNTIME);
++	link = device_link_add(gmu->dev, gmu->cxpd,
++			       DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS);
+ 	if (!link) {
+ 		ret = -ENODEV;
+ 		goto detach_cxpd;
+@@ -2207,6 +2211,7 @@ int a6xx_gmu_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
+ 	/* Initialize RPMh */
+ 	a6xx_gmu_rpmh_init(gmu);
+ 
++	mutex_init(&gmu->lock);
+ 	gmu->initialized = true;
+ 
+ 	return 0;
+@@ -2236,3 +2241,64 @@ int a6xx_gmu_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
+ 
+ 	return ret;
+ }
++
++static int a6xx_gmu_bind(struct device *dev, struct device *master, void *data)
++{
++	int (*bind)(struct a6xx_gpu *gpu, struct device_node *node) = of_device_get_match_data(dev);
++	struct a6xx_gpu *a6xx_gpu = dev_get_drvdata(dev);
++
++	if (WARN_ON(!a6xx_gpu))
++		return -ENODEV;
++
++	return bind(a6xx_gpu, dev->of_node);
++}
++
++static void a6xx_gmu_unbind(struct device *dev, struct device *master, void *data)
++{
++	struct a6xx_gpu *a6xx_gpu = dev_get_drvdata(dev);
++
++	a6xx_gmu_destroy(a6xx_gpu);
++	dev_set_drvdata(dev, NULL);
++}
++
++static const struct component_ops a6xx_gmu_bind_ops = {
++	.bind   = a6xx_gmu_bind,
++	.unbind = a6xx_gmu_unbind,
++};
++
++static int a6xx_gmu_probe(struct platform_device *pdev)
++{
++	return component_add(&pdev->dev, &a6xx_gmu_bind_ops);
++}
++
++static void a6xx_gmu_remove(struct platform_device *pdev)
++{
++	component_del(&pdev->dev, &a6xx_gmu_bind_ops);
++}
++
++static const struct of_device_id a6xx_gmu_dt_match[] = {
++	{ .compatible = "qcom,adreno-gmu", .data = a6xx_gmu_pdev_bind },
++	{ .compatible = "qcom,adreno-rgmu", .data = a6xx_gmu_wrapper_pdev_bind },
++	{ .compatible = "qcom,adreno-gmu-wrapper", .data = a6xx_gmu_wrapper_pdev_bind },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, a6xx_gmu_dt_match);
++
++static struct platform_driver adreno_gmu_driver = {
++	.probe = a6xx_gmu_probe,
++	.remove = a6xx_gmu_remove,
++	.driver = {
++		.name = "adreno_gmu",
++		.of_match_table = a6xx_gmu_dt_match,
++	},
++};
++
++void __init adreno_gmu_register(void)
++{
++	platform_driver_register(&adreno_gmu_driver);
++}
++
++void __exit adreno_gmu_unregister(void)
++{
++	platform_driver_unregister(&adreno_gmu_driver);
++}
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+index b0f04cdc32d4..ce2b77a59ab3 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+@@ -10,6 +10,7 @@
+ 
+ #include <linux/bitfield.h>
+ #include <linux/devfreq.h>
++#include <linux/of_platform.h>
+ #include <linux/firmware/qcom/qcom_scm.h>
+ #include <linux/pm_domain.h>
+ #include <linux/soc/qcom/llcc-qcom.h>
+@@ -2404,8 +2405,6 @@ static void a6xx_destroy(struct msm_gpu *gpu)
+ 
+ 	a6xx_llc_slices_destroy(a6xx_gpu);
+ 
+-	a6xx_gmu_remove(a6xx_gpu);
+-
+ 	adreno_gpu_cleanup(adreno_gpu);
+ 
+ 	kfree(a6xx_gpu);
+@@ -2584,6 +2583,7 @@ static struct msm_gpu *a6xx_gpu_init(struct drm_device *dev)
+ 	struct msm_drm_private *priv = dev->dev_private;
+ 	struct platform_device *pdev = priv->gpu_pdev;
+ 	struct adreno_platform_config *config = pdev->dev.platform_data;
++	struct platform_device *gmu_pdev;
+ 	struct a6xx_gpu *a6xx_gpu;
+ 	struct adreno_gpu *adreno_gpu;
+ 	struct msm_gpu *gpu;
+@@ -2598,16 +2598,12 @@ static struct msm_gpu *a6xx_gpu_init(struct drm_device *dev)
+ 	adreno_gpu = &a6xx_gpu->base;
+ 	gpu = &adreno_gpu->base;
+ 
+-	mutex_init(&a6xx_gpu->gmu.lock);
+-
+ 	adreno_gpu->registers = NULL;
+ 
+-	/* Check if there is a GMU phandle and set it up */
+ 	struct device_node *node __free(device_node) =
+ 		of_parse_phandle(pdev->dev.of_node, "qcom,gmu", 0);
+-	/* FIXME: How do we gracefully handle this? */
+-	BUG_ON(!node);
+ 
++	WARN_ON(!node);
+ 	adreno_gpu->gmu_is_wrapper = of_device_is_compatible(node, "qcom,adreno-gmu-wrapper");
+ 
+ 	adreno_gpu->base.hw_apriv =
+@@ -2644,15 +2640,6 @@ static struct msm_gpu *a6xx_gpu_init(struct drm_device *dev)
+ 	if (adreno_is_a618(adreno_gpu) || adreno_is_7c3(adreno_gpu))
+ 		priv->gpu_clamp_to_idle = true;
+ 
+-	if (adreno_has_gmu_wrapper(adreno_gpu) || adreno_has_rgmu(adreno_gpu))
+-		ret = a6xx_gmu_wrapper_init(a6xx_gpu, node);
+-	else
+-		ret = a6xx_gmu_init(a6xx_gpu, node);
+-	if (ret) {
+-		a6xx_destroy(&(a6xx_gpu->base.base));
+-		return ERR_PTR(ret);
+-	}
+-
+ 	if (adreno_is_a7xx(adreno_gpu)) {
+ 		ret = a7xx_cx_mem_init(a6xx_gpu);
+ 		if (ret) {
+@@ -2675,6 +2662,13 @@ static struct msm_gpu *a6xx_gpu_init(struct drm_device *dev)
+ 	/* Set up the preemption specific bits and pieces for each ringbuffer */
+ 	a6xx_preempt_init(gpu);
+ 
++	gmu_pdev = of_find_device_by_node(node);
++	of_node_put(node);
++	if (gmu_pdev) {
++		platform_set_drvdata(gmu_pdev, a6xx_gpu);
++		put_device(&gmu_pdev->dev);
++	}
++
+ 	return gpu;
+ }
+ 
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.h b/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
+index ef66e1eb9152..7f508316f07c 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.h
+@@ -256,9 +256,6 @@ bool a6xx_gmu_isidle(struct a6xx_gmu *gmu);
+ int a6xx_gmu_set_oob(struct a6xx_gmu *gmu, enum a6xx_gmu_oob_state state);
+ void a6xx_gmu_clear_oob(struct a6xx_gmu *gmu, enum a6xx_gmu_oob_state state);
+ 
+-int a6xx_gmu_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node);
+-int a6xx_gmu_wrapper_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node);
+-void a6xx_gmu_remove(struct a6xx_gpu *a6xx_gpu);
+ void a6xx_gmu_sysprof_setup(struct msm_gpu *gpu);
+ 
+ void a6xx_preempt_init(struct msm_gpu *gpu);
+diff --git a/drivers/gpu/drm/msm/adreno/adreno_device.c b/drivers/gpu/drm/msm/adreno/adreno_device.c
+index 362feab96570..09cee3d55e31 100644
+--- a/drivers/gpu/drm/msm/adreno/adreno_device.c
++++ b/drivers/gpu/drm/msm/adreno/adreno_device.c
+@@ -269,21 +269,26 @@ static const struct component_ops a3xx_ops = {
+ 
+ static int adreno_probe(struct platform_device *pdev)
+ {
+-	if (of_device_is_compatible(pdev->dev.of_node, "amd,imageon") ||
+-	    msm_gpu_no_components())
+-		return msm_gpu_probe(pdev, &a3xx_ops);
++	int ret;
++
++	if (msm_gpu_use_separate_drm_dev(pdev)) {
++		ret = msm_gpu_probe(pdev);
++		if (ret)
++			return ret;
++	}
+ 
+-	return component_add(&pdev->dev, &a3xx_ops);
++	ret = component_add(&pdev->dev, &a3xx_ops);
++	if (ret && msm_gpu_use_separate_drm_dev(pdev))
++		msm_gpu_remove(pdev);
++
++	return ret;
+ }
+ 
+ static void adreno_remove(struct platform_device *pdev)
+ {
+-	struct msm_drm_private *priv = platform_get_drvdata(pdev);
+-
+-	if (priv->kms_init)
+-		component_del(&pdev->dev, &a3xx_ops);
+-	else
+-		msm_gpu_remove(pdev, &a3xx_ops);
++	component_del(&pdev->dev, &a3xx_ops);
++	if (msm_gpu_use_separate_drm_dev(pdev))
++		msm_gpu_remove(pdev);
+ }
+ 
+ static void adreno_shutdown(struct platform_device *pdev)
+@@ -415,6 +420,7 @@ void __init adreno_register(void)
+ 		return;
+ 
+ 	platform_driver_register(&adreno_driver);
++	adreno_gmu_register();
+ }
+ 
+ void __exit adreno_unregister(void)
+@@ -422,5 +428,6 @@ void __exit adreno_unregister(void)
+ 	if (skip_gpu)
+ 		return;
+ 
++	adreno_gmu_unregister();
+ 	platform_driver_unregister(&adreno_driver);
+ }
+diff --git a/drivers/gpu/drm/msm/adreno/adreno_gpu.h b/drivers/gpu/drm/msm/adreno/adreno_gpu.h
+index 3b20a4b1daf7..b620a93e2e2e 100644
+--- a/drivers/gpu/drm/msm/adreno/adreno_gpu.h
++++ b/drivers/gpu/drm/msm/adreno/adreno_gpu.h
+@@ -603,7 +603,8 @@ int adreno_gpu_state_get(struct msm_gpu *gpu, struct msm_gpu_state *state);
+ int adreno_gpu_state_put(struct msm_gpu_state *state);
+ void adreno_show_object(struct drm_printer *p, void **ptr, int len,
+ 		bool *encoded);
+-
++void adreno_gmu_register(void);
++void adreno_gmu_unregister(void);
+ /*
+  * Common helper function to initialize the default address space for arm-smmu
+  * attached targets
+diff --git a/drivers/gpu/drm/msm/msm_drv.c b/drivers/gpu/drm/msm/msm_drv.c
+index 2eb5a8520e0e..49458452623e 100644
+--- a/drivers/gpu/drm/msm/msm_drv.c
++++ b/drivers/gpu/drm/msm/msm_drv.c
+@@ -61,9 +61,12 @@ module_param(separate_gpu_kms, bool, 0400);
+ DECLARE_FAULT_ATTR(fail_gem_alloc);
+ DECLARE_FAULT_ATTR(fail_gem_iova);
+ 
+-bool msm_gpu_no_components(void)
++bool msm_gpu_use_separate_drm_dev(struct platform_device *pdev)
+ {
+-	return separate_gpu_kms;
++	if (!pdev)
++		return separate_gpu_kms;
++
++	return of_device_is_compatible(pdev->dev.of_node, "amd,imageon") || separate_gpu_kms;
+ }
+ 
+ static int msm_drm_uninit(struct device *dev, const struct component_ops *gpu_ops)
+@@ -1008,7 +1011,7 @@ static const struct of_device_id msm_gpu_match[] = {
+ static int add_gpu_components(struct device *dev,
+ 			      struct component_match **matchptr)
+ {
+-	struct device_node *np;
++	struct device_node *np, *gmu_np;
+ 
+ 	np = of_find_matching_node(NULL, msm_gpu_match);
+ 	if (!np)
+@@ -1017,6 +1020,12 @@ static int add_gpu_components(struct device *dev,
+ 	if (of_device_is_available(np) && adreno_has_gpu(np))
+ 		drm_of_component_match_add(dev, matchptr, component_compare_of, np);
+ 
++	gmu_np = of_parse_phandle(np, "qcom,gmu", 0);
++	if (of_device_is_available(gmu_np))
++		drm_of_component_match_add(dev, matchptr, component_compare_of, gmu_np);
++
++	of_node_put(gmu_np);
++
+ 	of_node_put(np);
+ 
+ 	return 0;
+@@ -1025,7 +1034,7 @@ static int add_gpu_components(struct device *dev,
+ static int msm_drm_bind(struct device *dev)
+ {
+ 	return msm_drm_init(dev,
+-			    msm_gpu_no_components() ?
++			    msm_gpu_use_separate_drm_dev(NULL) ?
+ 				    &msm_kms_driver :
+ 				    &msm_driver,
+ 			    NULL);
+@@ -1064,7 +1073,7 @@ int msm_drv_probe(struct device *master_dev,
+ 			return ret;
+ 	}
+ 
+-	if (!msm_gpu_no_components()) {
++	if (!msm_gpu_use_separate_drm_dev(NULL)) {
+ 		ret = add_gpu_components(master_dev, &match);
+ 		if (ret)
+ 			return ret;
+@@ -1084,10 +1093,25 @@ int msm_drv_probe(struct device *master_dev,
+ 	return 0;
+ }
+ 
+-int msm_gpu_probe(struct platform_device *pdev,
+-		  const struct component_ops *ops)
++static int msm_gpu_drm_bind(struct device *dev)
++{
++	return msm_drm_init(dev, &msm_gpu_driver, NULL);
++}
++
++static void msm_gpu_drm_unbind(struct device *dev)
++{
++	msm_drm_uninit(dev, NULL);
++}
++
++static const struct component_master_ops msm_gpu_drm_ops = {
++	.bind = msm_gpu_drm_bind,
++	.unbind = msm_gpu_drm_unbind,
++};
++
++int msm_gpu_probe(struct platform_device *pdev)
+ {
+ 	struct msm_drm_private *priv;
++	struct component_match *match = NULL;
+ 	int ret;
+ 
+ 	priv = devm_kzalloc(&pdev->dev, sizeof(*priv), GFP_KERNEL);
+@@ -1103,13 +1127,17 @@ int msm_gpu_probe(struct platform_device *pdev,
+ 	if (ret)
+ 		return ret;
+ 
+-	return msm_drm_init(&pdev->dev, &msm_gpu_driver, ops);
++	ret = add_gpu_components(&pdev->dev, &match);
++	if (ret)
++		return ret;
++
++	return component_master_add_with_match(&pdev->dev, &msm_gpu_drm_ops,
++					       match);
+ }
+ 
+-void msm_gpu_remove(struct platform_device *pdev,
+-		    const struct component_ops *ops)
++void msm_gpu_remove(struct platform_device *pdev)
+ {
+-	msm_drm_uninit(&pdev->dev, ops);
++	component_master_del(&pdev->dev, &msm_gpu_drm_ops);
+ }
+ 
+ static int __init msm_drm_register(void)
+diff --git a/drivers/gpu/drm/msm/msm_drv.h b/drivers/gpu/drm/msm/msm_drv.h
+index d40793845541..b791a6e1de60 100644
+--- a/drivers/gpu/drm/msm/msm_drv.h
++++ b/drivers/gpu/drm/msm/msm_drv.h
+@@ -536,10 +536,8 @@ extern const struct component_master_ops msm_drm_ops;
+ int msm_kms_pm_prepare(struct device *dev);
+ void msm_kms_pm_complete(struct device *dev);
+ 
+-int msm_gpu_probe(struct platform_device *pdev,
+-		  const struct component_ops *ops);
+-void msm_gpu_remove(struct platform_device *pdev,
+-		    const struct component_ops *ops);
++int msm_gpu_probe(struct platform_device *pdev);
++void msm_gpu_remove(struct platform_device *pdev);
+ int msm_drv_probe(struct device *dev,
+ 	int (*kms_init)(struct drm_device *dev),
+ 	struct msm_kms *kms);
+@@ -547,6 +545,6 @@ void msm_kms_shutdown(struct platform_device *pdev);
+ 
+ bool msm_disp_drv_should_bind(struct device *dev, bool dpu_driver);
+ 
+-bool msm_gpu_no_components(void);
++bool msm_gpu_use_separate_drm_dev(struct platform_device *pdev);
+ 
+ #endif /* __MSM_DRV_H__ */

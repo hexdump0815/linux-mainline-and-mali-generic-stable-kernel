@@ -16,6 +16,8 @@ cd /compile/source/linux-stable-cbq
 #patch -p1 < /compile/doc/stable/misc.cbq/patches/fix-boe-tv101wum-nl6-panel.patch
 # add gamma lut support for color profiles, night light etc.
 patch -p1 < /compile/doc/stable/misc.cbq/patches/add-gamma-lut-support.patch
+# this patch allows the system to enter the loewest power state required to properly suspend
+patch -p1 < /compile/doc/stable/misc.cbq/patches/attach-a-driver-to-gmu-v6.18.71.patch
 # remove battery failed to report property log spam
 patch -p1 < /compile/doc/kernel-extra-patches/remove-battery-property-log-spam/v6.18.patch
 # fix kernel version number: + instead of -dirty at the end
