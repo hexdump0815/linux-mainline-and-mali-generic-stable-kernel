@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Archisman Panigrahi <apandada1@gmail.com>
+Date: Tue, 29 Dec 2026 18:55:00 -0500
+Subject: [PATCH] media: i2c: ov2685: Do not offer an analogue gain below 1x
+
+The control allowed gain codes from 0, although 0x80 is a gain of 1x.
+Software that starts at the minimum gain then works with a gain of 0.
+libcamera does so for every new stream. Its auto exposure multiplies
+exposure time and gain, so once it has measured a frame taken at gain 0,
+it stays at gain 0 and the shortest exposure time.
+
+Normally the first frames still have the previous gain and it recovers.
+If a stream is stopped in those first frames, the sensor keeps gain 0
+and the picture is dark in all later streams.
+
+Start the range at 0x80, and use that as the default as well, because the
+old default of 0x36 is below it.
+
+Tested on an ASUS Chromebook Tablet CT100 (dumo, Linux 6.18.71): it
+recovers after the lowest values were set by hand, and after streams
+that were stopped within 1 to 6 frames.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/media/i2c/ov2685.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+--- a/drivers/media/i2c/ov2685.c
++++ b/drivers/media/i2c/ov2685.c
+@@ -37,10 +37,10 @@
+ #define OV2685_VTS_MAX			0x7fff
+ 
+ #define OV2685_REG_GAIN			0x350a
+-#define OV2685_GAIN_MIN			0
++#define OV2685_GAIN_MIN			0x0080
+ #define OV2685_GAIN_MAX			0x07ff
+ #define OV2685_GAIN_STEP		0x1
+-#define OV2685_GAIN_DEFAULT		0x0036
++#define OV2685_GAIN_DEFAULT		0x0080
+ 
+ #define OV2685_REG_TEST_PATTERN		0x5080
+ #define OV2685_TEST_PATTERN_DISABLED		0x00
+-- 
+2.43.0

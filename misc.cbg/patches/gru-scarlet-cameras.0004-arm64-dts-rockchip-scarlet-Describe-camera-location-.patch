@@ -1,0 +1,37 @@
+From c8d19d4d969e8173de9a8043795a0d61a80d07e8 Mon Sep 17 00:00:00 2001
+From: Archisman Panigrahi <apandada1@gmail.com>
+Date: Tue, 29 Dec 2026 01:50:07 -0500
+Subject: [PATCH 4/5] arm64: dts: rockchip: scarlet: Describe camera location
+ and rotation
+
+Tell userspace which camera faces the user and that the rear camera is
+mounted upside down. The rotation is relative to landscape use, and was
+checked on an ASUS Chromebook Tablet CT100 (dumo).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/rockchip/rk3399-gru-scarlet.dtsi | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/rockchip/rk3399-gru-scarlet.dtsi b/arch/arm64/boot/dts/rockchip/rk3399-gru-scarlet.dtsi
+index d5e0358..81779aa 100644
+--- a/arch/arm64/boot/dts/rockchip/rk3399-gru-scarlet.dtsi
++++ b/arch/arm64/boot/dts/rockchip/rk3399-gru-scarlet.dtsi
+@@ -312,6 +312,8 @@ camera: &i2c7 {
+ 		dvdd-supply = <&pp1250_cam>;
+ 		dovdd-supply = <&pp1800_s0>;
+ 		reset-gpios = <&gpio2 5 GPIO_ACTIVE_LOW>;
++		orientation = <1>;	/* back */
++		rotation = <180>;
+ 
+ 		port {
+ 			wcam_out: endpoint {
+@@ -335,6 +337,8 @@ camera: &i2c7 {
+ 		dovdd-supply = <&pp1800_s0>;
+ 		dvdd-supply = <&pp1800_s0>;
+ 		reset-gpios = <&gpio2 3 GPIO_ACTIVE_LOW>;
++		orientation = <0>;	/* front */
++		rotation = <0>;
+ 
+ 		port {
+ 			ucam_out: endpoint {

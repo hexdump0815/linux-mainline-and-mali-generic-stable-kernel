@@ -1,0 +1,71 @@
+From 62a686fc42c70866dd21370ff59168e9a5a5dcac Mon Sep 17 00:00:00 2001
+From: Archisman Panigrahi <apandada1@gmail.com>
+Date: Tue, 29 Dec 2026 01:50:07 -0500
+Subject: [PATCH 1/5] media: i2c: ov5695: Update the exposure limit when the
+ mode changes
+
+Selecting a smaller mode left the exposure limit of the previous mode in
+place: vertical blanking kept its old value, and lowering the maximum below
+the old default exposure was rejected by the control framework. Userspace
+was offered 33 ms exposures in a mode with 17 ms frames, which misleads
+auto exposure.
+
+Reset vertical blanking to the default of the new mode and always pass a
+default exposure that fits the new range.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/media/i2c/ov5695.c | 20 ++++++++++++++------
+ 1 file changed, 14 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/media/i2c/ov5695.c b/drivers/media/i2c/ov5695.c
+index 663eccd..f6a6c5c 100644
+--- a/drivers/media/i2c/ov5695.c
++++ b/drivers/media/i2c/ov5695.c
+@@ -804,6 +804,16 @@ ov5695_find_best_fit(struct v4l2_subdev_format *fmt)
+ 	return &supported_modes[cur_best_fit];
+ }
+ 
++static void ov5695_update_exposure_range(struct ov5695 *ov5695, s64 vblank)
++{
++	s64 max = ov5695->cur_mode->height + vblank - 4;
++
++	/* The default has to stay within the range, or the update is rejected */
++	__v4l2_ctrl_modify_range(ov5695->exposure, ov5695->exposure->minimum,
++				 max, ov5695->exposure->step,
++				 min_t(s64, ov5695->cur_mode->exp_def, max));
++}
++
+ static int ov5695_set_fmt(struct v4l2_subdev *sd,
+ 			  struct v4l2_subdev_state *sd_state,
+ 			  struct v4l2_subdev_format *fmt)
+@@ -830,6 +840,9 @@ static int ov5695_set_fmt(struct v4l2_subdev *sd,
+ 		__v4l2_ctrl_modify_range(ov5695->vblank, vblank_def,
+ 					 OV5695_VTS_MAX - mode->height,
+ 					 1, vblank_def);
++		/* Start from the frame rate and exposure limit of the new mode */
++		__v4l2_ctrl_s_ctrl(ov5695->vblank, vblank_def);
++		ov5695_update_exposure_range(ov5695, vblank_def);
+ 	}
+ 
+ 	mutex_unlock(&ov5695->mutex);
+@@ -1085,18 +1098,13 @@ static int ov5695_set_ctrl(struct v4l2_ctrl *ctrl)
+ 	struct ov5695 *ov5695 = container_of(ctrl->handler,
+ 					     struct ov5695, ctrl_handler);
+ 	struct i2c_client *client = ov5695->client;
+-	s64 max;
+ 	int ret = 0;
+ 
+ 	/* Propagate change of current control to all related controls */
+ 	switch (ctrl->id) {
+ 	case V4L2_CID_VBLANK:
+ 		/* Update max exposure while meeting expected vblanking */
+-		max = ov5695->cur_mode->height + ctrl->val - 4;
+-		__v4l2_ctrl_modify_range(ov5695->exposure,
+-					 ov5695->exposure->minimum, max,
+-					 ov5695->exposure->step,
+-					 ov5695->exposure->default_value);
++		ov5695_update_exposure_range(ov5695, ctrl->val);
+ 		break;
+ 	}
+ 

@@ -19,6 +19,13 @@ cd /compile/source/linux-stable-cbg
 #patch -p1 < /compile/doc/stable/misc.cbg/patches/cadmium-gru.0002-drm-rockchip-Only-wait-for-panel-ACK-on-PSR-entry.patch
 # add gamma drm support for rk3399 - no longer needed for v6.1 as it is already included
 #patch -p1 < /compile/doc/stable/misc.cbg/patches/rk3399-add-drm-gamma-support.patch
+# fixes for the gru-scarlet cameras: rear picture upside down, wrong exposure limits, short green lines, front picture stuck dark
+patch -p1 < /compile/doc/stable/misc.cbg/patches/gru-scarlet-cameras.0001-media-i2c-ov5695-Update-the-exposure-limit-when-the-.patch
+patch -p1 < /compile/doc/stable/misc.cbg/patches/gru-scarlet-cameras.0002-media-i2c-ov5695-Add-horizontal-and-vertical-flip-co.patch
+patch -p1 < /compile/doc/stable/misc.cbg/patches/gru-scarlet-cameras.0003-media-i2c-ov5695-Report-orientation-and-rotation.patch
+patch -p1 < /compile/doc/stable/misc.cbg/patches/gru-scarlet-cameras.0004-arm64-dts-rockchip-scarlet-Describe-camera-location-.patch
+patch -p1 < /compile/doc/stable/misc.cbg/patches/gru-scarlet-cameras.0005-media-rkisp1-Use-short-chroma-bursts-on-RK3399.patch
+patch -p1 < /compile/doc/stable/misc.cbg/patches/gru-scarlet-cameras.0006-media-i2c-ov2685-Do-not-offer-an-analogue-gain-below.patch
 # remove battery failed to report property log spam
 patch -p1 < /compile/doc/kernel-extra-patches/remove-battery-property-log-spam/v6.18.patch
 # remove panfrost purge log spam
