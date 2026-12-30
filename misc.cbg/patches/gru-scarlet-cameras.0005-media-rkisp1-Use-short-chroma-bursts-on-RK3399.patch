@@ -1,0 +1,52 @@
+From 98604e1c1ba979e10639533eed687bf065d1254a Mon Sep 17 00:00:00 2001
+From: Archisman Panigrahi <apandada1@gmail.com>
+Date: Tue, 29 Dec 2026 12:13:36 -0500
+Subject: [PATCH 5/5] media: rkisp1: Use short chroma bursts on RK3399
+
+Some image sizes had short green lines: 64-byte blocks at the start of
+memory pages were never written in the chroma planes. They were in the
+same place in every frame, for both sensors on the board. Examples are
+1600x900 YUV420 and 854x480 NV12. Luma, packed YUYV and sizes with well
+aligned chroma planes, such as 1280x720, were not affected.
+
+A burst length of 32 made fewer sizes fail. With 16, all tested sizes
+whose chroma lines are a multiple of 16 bytes long are correct. Of the
+others, two lose a few blocks of 16 to 24 bytes per frame (seen at
+1400x1050 and 854x480). The luma burst length makes no difference.
+
+Use 16 for chroma on this ISP version. The others are untested and keep
+their setting. Both sensors still reach 30 fps at full size, 2592x1944
+and 1600x1200, without lost frames.
+
+Tested on an Acer Chromebook Tab 10 (scarlet, Linux 6.18.26) and an ASUS
+Chromebook Tablet CT100 (dumo, Linux 6.12.12).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/media/platform/rockchip/rkisp1/rkisp1-capture.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/platform/rockchip/rkisp1/rkisp1-capture.c b/drivers/media/platform/rockchip/rkisp1/rkisp1-capture.c
+index 2bddb4f..c8a39a8 100644
+--- a/drivers/media/platform/rockchip/rkisp1/rkisp1-capture.c
++++ b/drivers/media/platform/rockchip/rkisp1/rkisp1-capture.c
+@@ -452,8 +452,15 @@ static void rkisp1_mi_config_ctrl(struct rkisp1_capture *cap)
+ 	mi_ctrl &= ~GENMASK(17, 16);
+ 	mi_ctrl |= RKISP1_CIF_MI_CTRL_BURST_LEN_LUM_64;
+ 
++	/*
++	 * With longer chroma bursts the RK3399 leaves blocks at the start of
++	 * some memory pages unwritten when the chroma planes are not aligned.
++	 */
+ 	mi_ctrl &= ~GENMASK(19, 18);
+-	mi_ctrl |= RKISP1_CIF_MI_CTRL_BURST_LEN_CHROM_64;
++	if (cap->rkisp1->info->isp_ver == RKISP1_V10)
++		mi_ctrl |= RKISP1_CIF_MI_CTRL_BURST_LEN_CHROM_16;
++	else
++		mi_ctrl |= RKISP1_CIF_MI_CTRL_BURST_LEN_CHROM_64;
+ 
+ 	mi_ctrl |= RKISP1_CIF_MI_CTRL_INIT_BASE_EN |
+ 		   RKISP1_CIF_MI_CTRL_INIT_OFFSET_EN;
+-- 
+2.53.0
+

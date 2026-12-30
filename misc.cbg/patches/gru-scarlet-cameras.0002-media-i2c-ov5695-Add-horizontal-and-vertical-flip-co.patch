@@ -1,0 +1,110 @@
+From daaa0d95c560053aca4e3ed13421a260b7977ba2 Mon Sep 17 00:00:00 2001
+From: Archisman Panigrahi <apandada1@gmail.com>
+Date: Tue, 29 Dec 2026 01:50:07 -0500
+Subject: [PATCH 2/5] media: i2c: ov5695: Add horizontal and vertical flip
+ controls
+
+Let userspace mirror and flip the image, so that libcamera can correct a
+sensor that is mounted upside down. The registers are the ones used by the
+ov5675 driver. On an OV5695 the resulting image matches the mirrored or
+flipped original in the 1296x972 and 2592x1944 modes, and the Bayer order
+does not change.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ drivers/media/i2c/ov5695.c | 54 +++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 53 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/i2c/ov5695.c b/drivers/media/i2c/ov5695.c
+index f6a6c5c..c5e5b69 100644
+--- a/drivers/media/i2c/ov5695.c
++++ b/drivers/media/i2c/ov5695.c
+@@ -60,6 +60,12 @@
+ 
+ #define OV5695_REG_VTS			0x380e
+ 
++#define OV5695_REG_FORMAT1		0x3820
++#define OV5695_FORMAT1_NO_MIRROR	BIT(3)
++#define OV5695_FORMAT1_FLIP		(BIT(4) | BIT(5))
++#define OV5695_REG_FORMAT2		0x373d
++#define OV5695_FORMAT2_FLIP		BIT(1)
++
+ #define REG_NULL			0xFFFF
+ 
+ #define OV5695_REG_VALUE_08BIT		1
+@@ -914,6 +920,43 @@ static int ov5695_enable_test_pattern(struct ov5695 *ov5695, u32 pattern)
+ 				OV5695_REG_VALUE_08BIT, val);
+ }
+ 
++static int ov5695_update_reg(struct i2c_client *client, u16 reg, u8 mask,
++			     u8 bits)
++{
++	u32 val;
++	int ret;
++
++	ret = ov5695_read_reg(client, reg, OV5695_REG_VALUE_08BIT, &val);
++	if (ret)
++		return ret;
++
++	return ov5695_write_reg(client, reg, OV5695_REG_VALUE_08BIT,
++				(val & ~mask) | bits);
++}
++
++/* The sensor shifts its readout when flipped, so the Bayer order is kept */
++static int ov5695_set_hflip(struct ov5695 *ov5695, bool enable)
++{
++	return ov5695_update_reg(ov5695->client, OV5695_REG_FORMAT1,
++				 OV5695_FORMAT1_NO_MIRROR,
++				 enable ? 0 : OV5695_FORMAT1_NO_MIRROR);
++}
++
++static int ov5695_set_vflip(struct ov5695 *ov5695, bool enable)
++{
++	int ret;
++
++	ret = ov5695_update_reg(ov5695->client, OV5695_REG_FORMAT1,
++				OV5695_FORMAT1_FLIP,
++				enable ? OV5695_FORMAT1_FLIP : 0);
++	if (ret)
++		return ret;
++
++	return ov5695_update_reg(ov5695->client, OV5695_REG_FORMAT2,
++				 OV5695_FORMAT2_FLIP,
++				 enable ? OV5695_FORMAT2_FLIP : 0);
++}
++
+ static int __ov5695_start_stream(struct ov5695 *ov5695)
+ {
+ 	int ret;
+@@ -1137,6 +1180,12 @@ static int ov5695_set_ctrl(struct v4l2_ctrl *ctrl)
+ 	case V4L2_CID_TEST_PATTERN:
+ 		ret = ov5695_enable_test_pattern(ov5695, ctrl->val);
+ 		break;
++	case V4L2_CID_HFLIP:
++		ret = ov5695_set_hflip(ov5695, ctrl->val);
++		break;
++	case V4L2_CID_VFLIP:
++		ret = ov5695_set_vflip(ov5695, ctrl->val);
++		break;
+ 	default:
+ 		dev_warn(&client->dev, "%s Unhandled id:0x%x, val:0x%x\n",
+ 			 __func__, ctrl->id, ctrl->val);
+@@ -1163,7 +1212,7 @@ static int ov5695_initialize_controls(struct ov5695 *ov5695)
+ 
+ 	handler = &ov5695->ctrl_handler;
+ 	mode = ov5695->cur_mode;
+-	ret = v4l2_ctrl_handler_init(handler, 8);
++	ret = v4l2_ctrl_handler_init(handler, 10);
+ 	if (ret)
+ 		return ret;
+ 	handler->lock = &ov5695->mutex;
+@@ -1210,6 +1259,9 @@ static int ov5695_initialize_controls(struct ov5695 *ov5695)
+ 				ARRAY_SIZE(ov5695_test_pattern_menu) - 1,
+ 				0, 0, ov5695_test_pattern_menu);
+ 
++	v4l2_ctrl_new_std(handler, &ov5695_ctrl_ops, V4L2_CID_HFLIP, 0, 1, 1, 0);
++	v4l2_ctrl_new_std(handler, &ov5695_ctrl_ops, V4L2_CID_VFLIP, 0, 1, 1, 0);
++
+ 	if (handler->error) {
+ 		ret = handler->error;
+ 		dev_err(&ov5695->client->dev,
